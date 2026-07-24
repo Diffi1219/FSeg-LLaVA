@@ -1,0 +1,6 @@
+include README.md
+include LICENSE
+include requirements.txt
+recursive-include configs *.txt *.md
+recursive-include tools *.py
+global-exclude __pycache__ *.py[cod] *.so

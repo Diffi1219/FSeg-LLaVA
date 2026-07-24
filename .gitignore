@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments
+.env
+.venv
+venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Model weights (download separately)
+*.bin
+*.safetensors
+*.pth
+checkpoints/
+models/
+
+# Output / runs
+runs/
+results/
+output/
+outputs/
+wandb/
+*.log
+*.pid
+
+# Dataset symlinks / mounts
+datas/
+data/
+datasets/
+
+# OS
+.DS_Store
+Thumbs.db
