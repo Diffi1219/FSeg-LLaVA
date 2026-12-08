@@ -1,11 +1,11 @@
 # FSeg-LLaVA 本机复现指南
 
-适用于 Windows PowerShell。仓库位于 `C:\ZZworkspace\graduation project\FSeg-LLaVA`。
+适用于 Windows PowerShell。仓库位于 `C:\ZZworkspace\graduation-project\FSeg-LLaVA`。
 
 ## 1. 创建 Conda 环境
 
 ```powershell
-Set-Location -LiteralPath 'C:\ZZworkspace\graduation project\FSeg-LLaVA'
+Set-Location -LiteralPath 'C:\ZZworkspace\graduation-project\FSeg-LLaVA'
 conda create -n fseg-llava python=3.10 pip -y
 conda run -n fseg-llava python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
 conda run -n fseg-llava python -m pip install -c requirements.txt -e .
