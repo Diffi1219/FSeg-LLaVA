@@ -24,8 +24,9 @@ from llava.model.builder import load_pretrained_model
 from llava.utils import disable_torch_init
 
 
-def init_sam(sam_checkpoint: str, model_type: str = "vit_h") -> SamPredictor:
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+def init_sam(sam_checkpoint: str, model_type: str = "vit_h", device: str = "auto") -> SamPredictor:
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
     sam = sam_model_registry[model_type](checkpoint=sam_checkpoint)
     sam.to(device=device)
     return SamPredictor(sam)
@@ -53,6 +54,14 @@ def _pad_input_ids(input_ids_list: Sequence[torch.Tensor], tokenizer, device):
     return batch, attention_mask
 
 
+def _skip_prefill_attentions(module, inputs, kwargs):
+    # The segmentation step uses image hidden states and generated-token attentions.
+    # It discards prompt attentions, whose storage grows quadratically with prompt length.
+    if kwargs.get("inputs_embeds") is not None:
+        kwargs["output_attentions"] = False
+    return inputs, kwargs
+
+
 def _run_class_query_chunk(
     query_items: Sequence[Tuple[str, str]],
     image_tensor: torch.Tensor,
@@ -71,8 +80,9 @@ def _run_class_query_chunk(
     input_ids_list = [tokenizer_image_token(prompt, tokenizer, IMAGE_TOKEN_INDEX, return_tensors="pt") for prompt in prompts]
     batched_input_ids, attention_mask = _pad_input_ids(input_ids_list, tokenizer, model.device)
     vision_spans = []
-    for prompt in prompts:
+    for prompt, input_ids in zip(prompts, input_ids_list):
         vision_token_start = len(tokenizer(prompt.split("<image>")[0], return_tensors="pt")["input_ids"][0])
+        vision_token_start += batched_input_ids.shape[1] - input_ids.shape[0]
         vision_token_end = vision_token_start + model.get_vision_tower().num_patches
         vision_spans.append((vision_token_start, vision_token_end))
 
@@ -83,6 +93,7 @@ def _run_class_query_chunk(
         "return_dict_in_generate": True,
         "output_attentions": True,
         "output_hidden_states": True,
+        "use_cache": True,
         "pad_token_id": tokenizer.eos_token_id,
     }
     if len(query_items) > 1:
@@ -93,9 +104,8 @@ def _run_class_query_chunk(
 
     for batch_idx, (_, class_name) in enumerate(query_items):
         vision_token_start, vision_token_end = vision_spans[batch_idx]
-        input_token_len = model.get_vision_tower().num_patches + input_ids_list[batch_idx].shape[0] - 1
         logits, attn_mask = _extract_class_logits(
-            output_ids, batch_idx, tokenizer, input_token_len,
+            output_ids, batch_idx, tokenizer,
             vision_token_start, vision_token_end,
             patch_h, patch_w, args.tth, args.alpha,
         )
@@ -130,7 +140,6 @@ def _run_class_query_chunk_with_oom_fallback(
     if retry_chunks is not None:
         gc.collect()
         torch.cuda.empty_cache()
-        torch.cuda.ipc_collect()
         left, right = retry_chunks
         _run_class_query_chunk_with_oom_fallback(left, image_tensor, image_size, metadata, args, model, tokenizer, conv_mode, patch_h, patch_w, per_image)
         _run_class_query_chunk_with_oom_fallback(right, image_tensor, image_size, metadata, args, model, tokenizer, conv_mode, patch_h, patch_w, per_image)
@@ -192,6 +201,8 @@ def _infer_class_batch(record: ImageRecord, args, model, tokenizer, image_proces
 
 def eval_model(args):
     args = normalize_args(args)
+    if args.load_4bit and not torch.cuda.is_available():
+        raise RuntimeError("--load-4bit requires CUDA.")
     disable_torch_init()
     Path(args.output_dir).mkdir(parents=True, exist_ok=True)
     Path(args.output_dir_nobg).mkdir(parents=True, exist_ok=True)
@@ -201,14 +212,21 @@ def eval_model(args):
 
     args.par = PAR(num_iter=args.par_iters, dilations=[1, 2, 4]).cuda() if torch.cuda.is_available() else None
     model_name = get_model_name_from_path(args.model_path)
+    model_kwargs = {}
+    if args.vision_tower is not None:
+        model_kwargs["mm_vision_tower"] = args.vision_tower
     tokenizer, model, image_processor, _ = load_pretrained_model(
         args.model_path, args.model_base, model_name,
         attn_implementation="eager",
         image_aspect_ratio=args.image_aspect_ratio,
-        device_map="auto", load_4bit=False,
+        device_map={"": 0} if args.load_4bit else "auto",
+        load_4bit=args.load_4bit,
+        **model_kwargs,
     )
+    model.config.tokenizer_padding_side = "left"
+    model.register_forward_pre_hook(_skip_prefill_attentions, with_kwargs=True)
     conv_mode = infer_conv_mode(model_name, args.conv_mode)
-    sam_predictor = init_sam(args.sam_checkpoint, args.sam_model_type)
+    sam_predictor = init_sam(args.sam_checkpoint, args.sam_model_type, args.sam_device)
 
     records = build_image_records(args)
     if getattr(args, "start", None) is not None or getattr(args, "limit", None) is not None:

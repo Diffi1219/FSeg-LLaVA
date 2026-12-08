@@ -35,7 +35,6 @@ def _extract_class_logits(
     output_ids,
     batch_idx: int,
     tokenizer,
-    input_token_len: int,
     vision_token_start: int,
     vision_token_end: int,
     patch_h: int,
@@ -53,22 +52,26 @@ def _extract_class_logits(
     sentence_ends = [idx for idx, word in enumerate(decoded_tokens) if word == "."]
     first_sentence_end = sentence_ends[0] if sentence_ends else len(decoded_tokens)
 
-    input_states = torch.stack(list(output_ids["hidden_states"][0]))
-    input_states = input_states[:, batch_idx, vision_token_start:vision_token_end, :]
+    start_layer, end_layer = 7, 14
+    input_states = torch.stack([
+        state[batch_idx, vision_token_start:vision_token_end, :]
+        for state in output_ids["hidden_states"][0][start_layer:end_layer]
+    ])
 
     output_states = list(output_ids["hidden_states"][1:])
     output_attentions = list(output_ids["attentions"][1:])
     distance_maps = []
     class_tokens = []
-    start_layer, end_layer = 7, 14
 
     for token_idx in filtered_indices:
         if token_idx >= len(output_states):
             continue
-        token_states = torch.stack(list(output_states[token_idx]))[:, batch_idx]
+        token_states = torch.stack([
+            state[batch_idx] for state in output_states[token_idx][start_layer:end_layer]
+        ])
         if token_states.dim() == 3:
             token_states = token_states.squeeze(1)
-        token_distance = F.cosine_similarity(input_states[start_layer:end_layer], token_states[start_layer:end_layer].unsqueeze(1), dim=-1, eps=1e-8)
+        token_distance = F.cosine_similarity(input_states, token_states.unsqueeze(1), dim=-1, eps=1e-8)
         token_distance = torch.mean(token_distance, dim=0).unsqueeze(0)
         if token_idx < first_sentence_end:
             distance_maps.append(token_distance)

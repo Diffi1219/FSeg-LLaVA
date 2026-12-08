@@ -30,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Training-free open-vocabulary semantic segmentation with LLaVA priors.")
     parser.add_argument("--model-path", required=True)
     parser.add_argument("--model-base", default=None)
+    parser.add_argument("--load-4bit", action="store_true", help="Load LLaVA on CUDA using bitsandbytes NF4.")
+    parser.add_argument("--vision-tower", default=None, help="Path to a local copy of the model's CLIP vision tower.")
     parser.add_argument("--image-root", required=True)
     parser.add_argument("--image-list", default=None)
     parser.add_argument("--class-file", required=True)
@@ -37,6 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir-nobg", required=True)
     parser.add_argument("--sam-checkpoint", required=True)
     parser.add_argument("--sam-model-type", default="vit_h", choices=["vit_b", "vit_l", "vit_h"])
+    parser.add_argument("--sam-device", default="auto", choices=["auto", "cpu", "cuda"])
     parser.add_argument("--dataset-format", default="auto", choices=["auto", "plain", "voc", "cityscapes"])
     parser.add_argument("--conv-mode", default=None)
     parser.add_argument("--image-aspect-ratio", default="resize", choices=["resize", "pad"])
@@ -67,6 +70,12 @@ def normalize_args(args):
         args.sam_model_type = "vit_h"
     if not hasattr(args, "model_base"):
         args.model_base = None
+    if not hasattr(args, "load_4bit"):
+        args.load_4bit = False
+    if not hasattr(args, "vision_tower"):
+        args.vision_tower = None
+    if not hasattr(args, "sam_device"):
+        args.sam_device = "auto"
     if not hasattr(args, "conv_mode"):
         args.conv_mode = None
     if not hasattr(args, "image_aspect_ratio"):
